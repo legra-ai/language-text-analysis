@@ -53,6 +53,28 @@ assert_eq!(
 stop-word list, and leaves stemming disabled. Applications that need maximum
 recall can select `StopWordPolicy::None`.
 
+## Long texts
+
+`Analyzer::start` analyzes a text that arrives in pieces, with a fixed amount
+of memory. The terms are the same as for the whole text, wherever it is cut:
+
+```rust
+use language_text_analysis::Analyzer;
+
+let mut terms = Vec::new();
+let mut analysis = Analyzer::new().start(Some("en"));
+for piece in ["knowl", "edge gra", "phs"] {
+    analysis.push(piece, |term| terms.push(term.into_inner()));
+}
+let left_out = analysis.finish(|term| terms.push(term.into_inner()));
+
+assert_eq!(terms, ["knowledge", "graphs"]);
+assert_eq!(left_out, 0);
+```
+
+A single word longer than 64 KiB, such as encoded data, gives no term. This
+applies to `analyze` too; `finish` returns how many words were left out.
+
 The analyzer returns a `Vec<Term>` for one input string. It does not own an
 index, ranking algorithm, corpus, or application-specific query language.
 

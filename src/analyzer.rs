@@ -4,9 +4,8 @@
 use rust_stemmers::Stemmer;
 
 use crate::language::Language;
-use crate::normalize::normalize;
+use crate::pieces::TextAnalysis;
 use crate::term::Term;
-use crate::tokenize::tokenize;
 
 /// How the analyzer treats stop words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +19,7 @@ pub enum StopWordPolicy {
 impl StopWordPolicy {
     /// Whether `token` should be dropped for `language` under this
     /// policy.
-    fn removes(self, language: Language, token: &str) -> bool {
+    pub(crate) fn removes(self, language: Language, token: &str) -> bool {
         match self {
             Self::DefaultForLanguage => language.stop_words().contains(&token),
             Self::None => false,
@@ -75,33 +74,36 @@ impl Analyzer {
     /// the analyzer's [`default_language`] applies.
     ///
     /// Duplicate terms are preserved (term frequency matters for
-    /// scoring), in their original order.
+    /// scoring), in their original order. A word longer than
+    /// [`MAX_WORD_BYTES`](crate::MAX_WORD_BYTES) is left out.
     ///
     /// [`default_language`]: Analyzer::default_language
     #[must_use]
     pub fn analyze(&self, text: &str, lang_tag: Option<&str>) -> Vec<Term> {
-        let language = lang_tag
-            .and_then(Language::from_tag)
-            .unwrap_or(self.default_language);
-        let normalized = normalize(text);
-        let stemmer = self
-            .stemming
-            .then(|| Stemmer::create(language.stemmer_algorithm()));
-
         // bounded: holds the tokens of a single literal/document, not a
         // workspace-scaled relation; callers feed one literal at a time.
         let mut terms = Vec::new();
-        for token in tokenize(&normalized) {
-            if self.stop_words.removes(language, token) {
-                continue;
-            }
-            let term = match &stemmer {
-                Some(stemmer) => Term::from_normalized(stemmer.stem(token).into_owned()),
-                None => Term::from_normalized(token),
-            };
-            terms.push(term);
-        }
+        let mut analysis = self.start(lang_tag);
+        analysis.push(text, |term| terms.push(term));
+        analysis.finish(|term| terms.push(term));
         terms
+    }
+
+    /// Start the analysis of a text that arrives in pieces, for a text that
+    /// is too long to hold in memory.
+    ///
+    /// The terms are those of [`analyze`](Analyzer::analyze) on the whole
+    /// text. `lang_tag` has the same meaning as there.
+    pub fn start(&self, lang_tag: Option<&str>) -> TextAnalysis {
+        let language = lang_tag
+            .and_then(Language::from_tag)
+            .unwrap_or(self.default_language);
+        TextAnalysis::new(
+            language,
+            self.stop_words,
+            self.stemming
+                .then(|| Stemmer::create(language.stemmer_algorithm())),
+        )
     }
 }
 
